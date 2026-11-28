@@ -46,6 +46,7 @@ impl OtlpConfig {
         let mut builder = SpanExporter::builder()
             .with_tonic()
             .with_endpoint(self.endpoint.as_ref())
+            .with_timeout(self.timeout)
             .with_metadata(metadata);
 
         if self.endpoint.scheme() == "https" {
