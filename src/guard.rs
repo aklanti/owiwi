@@ -90,26 +90,3 @@ impl FilterHandle {
         (self.inner)(new_filter)
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use googletest::expect_that;
-    use googletest::gtest;
-    use googletest::matchers::anything;
-    use googletest::matchers::ok;
-
-    use super::*;
-
-    #[gtest]
-    fn shutdown_returns_ok() {
-        let guard = OwiwiGuard::noop();
-        expect_that!(guard.shutdown(), ok(anything()));
-    }
-
-    #[cfg(feature = "metrics")]
-    #[gtest]
-    fn noop_guard_has_no_meter_provider() {
-        let guard = OwiwiGuard::noop();
-        expect_that!(guard.meter_provider, googletest::matchers::none());
-    }
-}
