@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Changes
+
+Pass the configured `timeout` to the OTLP span exporter, which ignored it before
+
 ## [1.2.0] - 2026-04-22
 
 ### Changes
