@@ -36,5 +36,5 @@ async fn main() -> owiwi::Result<()> {
         tracing::info!("event processed");
     }
 
-    guard.shutdown()
+    guard.shutdown_async().await
 }

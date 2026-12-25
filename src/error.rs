@@ -1,49 +1,28 @@
-//! Error types for subscriber initialization.
+//! Error type of the crate.
 
-/// Convenience alias for `Result<T, owiwi::Error>`.
-pub type Result<T> = std::result::Result<T, Error>;
+/// Convenience alias for a result with the crate's [`Error`].
+pub type Result<T, E = Error> = std::result::Result<T, E>;
 
-/// An error that occurred during subscriber initialization.
+/// The boxed cause of an [`Error`].
+pub(crate) type BoxError = Box<dyn std::error::Error + Send + Sync>;
+
+/// An error setting up, changing or shutting down telemetry.
+#[non_exhaustive]
 #[derive(Debug, thiserror::Error)]
-#[error("owiwi initialization failed: {kind}")]
-pub struct Error {
-    #[source]
-    kind: ErrorKind,
-}
-
-impl<E: Into<ErrorKind>> From<E> for Error {
-    fn from(err: E) -> Self {
-        Self { kind: err.into() }
-    }
-}
-
-/// Error variants for initialization failures.
-#[derive(Debug, thiserror::Error)]
-pub(crate) enum ErrorKind {
-    /// Failed to build exporter.
-    #[error(transparent)]
-    BuildTraceExporter(#[from] opentelemetry_otlp::ExporterBuildError),
-    /// Subscriber initialization failed.
-    #[error(transparent)]
-    InitSubscriber(#[from] tracing_subscriber::util::TryInitError),
-    /// Invalid filter.
-    #[error(transparent)]
-    ParseFilter(#[from] tracing_subscriber::filter::ParseError),
-    /// Invalid URL.
-    #[error(transparent)]
-    ParseUrl(#[from] url::ParseError),
-    /// Invalid filter in `RUST_LOG`.
-    #[error(transparent)]
-    ReadFilter(#[from] tracing_subscriber::filter::FromEnvError),
-    /// Failed to shut down a provider.
-    #[error(transparent)]
-    Shutdown(#[from] opentelemetry_sdk::error::OTelSdkError),
-    /// The span exporter cannot be built from its configuration.
-    #[error("invalid span exporter configuration: {reason}")]
-    ExporterConfig { reason: String },
-    /// A failure to replace the active filter.
-    #[error(transparent)]
-    FilterReload(#[from] tracing_subscriber::reload::Error),
-    #[error("no tokio runtime found. owiwi requires a running tokio runtime for batch export")]
+pub enum Error {
+    /// A global subscriber or a `log` logger is already installed.
+    #[error("a global subscriber or logger is already installed")]
+    AlreadyInitialized(#[source] BoxError),
+    /// An exporter could not be built from its configuration.
+    #[error("the exporter could not be set up")]
+    Exporter(#[source] BoxError),
+    /// A filter is invalid or could not be applied.
+    #[error("the filter is invalid or could not be applied")]
+    Filter(#[source] BoxError),
+    /// An OTLP exporter was built outside a Tokio runtime.
+    #[error("no Tokio runtime is running")]
     NoTokioRuntime,
+    /// The last telemetry could not be exported.
+    #[error("telemetry did not shut down cleanly")]
+    Shutdown(#[source] BoxError),
 }

@@ -46,7 +46,7 @@ serde = { version = "1", features = ["derive"], optional = true }
 # Provides `derive(Error)``
 thiserror = "2"
 # Asynchronous runtime
-tokio = "1"
+tokio = { version = "1", features = ["rt"] }
 # A framework for instrumentation
 tracing = "0.1"
 # Utilities for enriching error handling with tracing diagnostic information.

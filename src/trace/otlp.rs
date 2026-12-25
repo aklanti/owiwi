@@ -17,8 +17,9 @@ use tokio::runtime::Handle;
 use url::Url;
 
 use crate::env_vars;
+use crate::error::BoxError;
 use crate::error::Error;
-use crate::error::ErrorKind;
+use crate::error::Result;
 
 /// Configuration for an OTLP exporter.
 ///
@@ -57,23 +58,25 @@ pub struct OtlpConfig {
 
 impl OtlpConfig {
     /// Builds the OTLP span exporter from this configuration.
-    pub(crate) fn build_exporter(self) -> Result<SpanExporter, Error> {
+    pub(crate) fn build_exporter(self) -> Result<SpanExporter> {
         let builder = SpanExporter::builder().with_tonic();
-        let builder = self.apply(builder, OTEL_EXPORTER_OTLP_TRACES_ENDPOINT)?;
-        Ok(builder.build()?)
+        self.apply(builder, OTEL_EXPORTER_OTLP_TRACES_ENDPOINT)?
+            .build()
+            .map_err(|err| Error::Exporter(err.into()))
     }
 
     /// Applies this configuration to the builder of the signal whose endpoint variable is given.
-    pub(crate) fn apply<B>(self, builder: B, endpoint_variable: &str) -> Result<B, Error>
+    pub(crate) fn apply<B>(self, builder: B, endpoint_variable: &str) -> Result<B>
     where
         B: WithExportConfig + WithTonicConfig,
     {
         // The gRPC channel spawns a task, which panics outside a runtime.
         if Handle::try_current().is_err() {
-            return Err(ErrorKind::NoTokioRuntime.into());
+            return Err(Error::NoTokioRuntime);
         }
 
-        let mut builder = builder.with_metadata(self.metadata()?);
+        let metadata = self.metadata().map_err(Error::Exporter)?;
+        let mut builder = builder.with_metadata(metadata);
         if self.uses_tls(endpoint_variable) {
             let tls = self
                 .tls_config
@@ -103,18 +106,13 @@ impl OtlpConfig {
     }
 
     /// Builds the gRPC metadata from the configured headers.
-    fn metadata(&self) -> Result<MetadataMap, Error> {
+    fn metadata(&self) -> Result<MetadataMap, BoxError> {
         let mut headers = HeaderMap::with_capacity(self.headers.len());
         for (name, value) in &self.headers {
-            let key =
-                HeaderName::try_from(name.as_str()).map_err(|_err| ErrorKind::ExporterConfig {
-                    reason: format!("invalid metadata key `{name}`"),
-                })?;
-            let mut value = HeaderValue::try_from(value.expose_secret()).map_err(|_err| {
-                ErrorKind::ExporterConfig {
-                    reason: format!("invalid metadata value for header `{name}`"),
-                }
-            })?;
+            let key = HeaderName::try_from(name.as_str())
+                .map_err(|_err| format!("invalid metadata key `{name}`"))?;
+            let mut value = HeaderValue::try_from(value.expose_secret())
+                .map_err(|_err| format!("invalid metadata value for header `{name}`"))?;
             value.set_sensitive(true);
             headers.append(key, value);
         }
@@ -132,6 +130,7 @@ mod tests {
     use googletest::matchers::err;
     use googletest::matchers::not;
     use googletest::matchers::ok;
+    use googletest::matchers::pat;
     use googletest::matchers::some;
 
     use super::*;
@@ -189,6 +188,9 @@ mod tests {
 
     #[gtest]
     fn build_exporter_outside_runtime_fails() {
-        expect_that!(OtlpConfig::default().build_exporter(), err(anything()));
+        expect_that!(
+            OtlpConfig::default().build_exporter(),
+            err(pat!(Error::NoTokioRuntime))
+        );
     }
 }

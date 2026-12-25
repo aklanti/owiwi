@@ -45,6 +45,17 @@ Take one comma-separated value per `--trace-directive` and `--export-directive`
 Leave the description and help headings of a program that flattens `Owiwi` alone. Set the heading
 with `next_help_heading = owiwi::HELP_HEADING`
 
+Return an error from `OwiwiGuard::shutdown` when the last spans could not be exported, and add
+`OwiwiGuard::shutdown_async` for async code
+
+Make `Error` an enum to match on, with the cause in its source
+
+Return an owned `FilterHandle` from `OwiwiGuard::filter_handle`, also when telemetry is disabled
+
+Install the global tracer provider and the W3C trace context propagator
+
+Stop enabling every TRACE span and event through `ErrorLayer`, which now records spans from INFO up
+
 ## [1.2.0] - 2026-04-22
 
 ### Changes

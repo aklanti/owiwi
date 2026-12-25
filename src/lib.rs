@@ -6,8 +6,9 @@
 //! - **Transport:** gRPC is the only transport. `OTEL_EXPORTER_OTLP_PROTOCOL` is not read.
 //! - **Export strategy:** OTLP backends export in batches, and the console exporter writes each
 //!   span as it ends.
-//! - **Subscriber layers**, bottom to top: OpenTelemetry with the export filter, `ErrorLayer`,
-//!   and fmt with the env filter.
+//! - **Subscriber layers**, bottom to top: OpenTelemetry with the export filter, `ErrorLayer` from
+//!   INFO up, and fmt with the env filter.
+//! - **Globals:** the tracer and meter providers, and the W3C trace context propagator.
 //! - **Backend selection:** the builder's `traces` and `metrics` exporters pick the backends.
 //!   `OTEL_TRACES_EXPORTER` and `OTEL_METRICS_EXPORTER` are not read.
 //! - **TLS:** an HTTPS endpoint uses the system roots, unless the exporter's config sets its own.

@@ -2,6 +2,8 @@
 
 use std::io;
 use std::io::IsTerminal;
+use std::mem;
+use std::sync::Arc;
 #[cfg(feature = "metrics")]
 use std::time::Duration;
 
@@ -11,10 +13,11 @@ use clap_verbosity_flag::InfoLevel;
 #[cfg(feature = "clap")]
 use clap_verbosity_flag::Verbosity;
 use opentelemetry::KeyValue;
+use opentelemetry::global;
 use opentelemetry::trace::TracerProvider as _;
 use opentelemetry_sdk::Resource;
+use opentelemetry_sdk::propagation::TraceContextPropagator;
 use opentelemetry_sdk::trace::Sampler;
-use opentelemetry_sdk::trace::SdkTracerProvider;
 use tracing::Subscriber;
 use tracing_error::ErrorLayer;
 use tracing_subscriber::filter::Directive;
@@ -29,7 +32,8 @@ use tracing_subscriber::util::SubscriberInitExt as _;
 use super::FilterHandle;
 use super::OwiwiGuard;
 use super::env_vars;
-use super::error::ErrorKind;
+use super::error::BoxError;
+use super::error::Error;
 use super::error::Result;
 use super::trace::TraceExporter;
 use crate::EventFormat;
@@ -155,12 +159,16 @@ impl Default for Owiwi {
 impl Owiwi {
     /// Builds the configured trace and metric providers and installs the global subscriber.
     ///
-    /// Returns an [`OwiwiGuard`] to keep until the program exits.
+    /// Returns an [`OwiwiGuard`] to keep until the program exits. Disabled telemetry changes only
+    /// the export, not the terminal output.
+    ///
+    /// If a `log` logger was installed before, the call fails but the subscriber stays installed,
+    /// without export.
     ///
     /// # Errors
     ///
-    /// Returns an error when an exporter or filter is invalid, a global subscriber is already set,
-    /// or an OTLP exporter has no Tokio runtime.
+    /// Returns an error when an exporter or filter is invalid, an OTLP exporter has no runtime, or
+    /// a subscriber or `log` logger is already installed.
     ///
     /// # Examples
     ///
@@ -174,79 +182,87 @@ impl Owiwi {
     ///         .build()
     ///         .try_init()?;
     ///
-    ///     guard.shutdown()
+    ///     guard.shutdown_async().await
     /// }
     /// ```
     pub fn try_init(mut self) -> Result<OwiwiGuard> {
+        let (filter_layer, reload_handle) = self
+            .filter_layer()
+            .map(reload::Layer::new)
+            .map_err(Error::Filter)?;
+        let guard = self.build_guard(FilterHandle {
+            inner: Arc::new(move |filter| {
+                reload_handle
+                    .reload(filter)
+                    .map_err(|err| Error::Filter(err.into()))
+            }),
+        })?;
+
+        let otel_layer = match &guard.tracer_provider {
+            Some(tracer_provider) => {
+                let export_filter = self.export_filter_layer().map_err(Error::Filter)?;
+                let layer = tracing_opentelemetry::layer()
+                    .with_tracer(tracer_provider.tracer(env!("CARGO_PKG_NAME")))
+                    .with_filter(export_filter);
+                Some(layer)
+            }
+            None => None,
+        };
+
+        // A layer without a filter would enable every TRACE span and event.
+        let error_layer = ErrorLayer::default().with_filter(LevelFilter::INFO);
+        let fmt_layer = self.fmt_layer().with_filter(filter_layer);
+
+        tracing_subscriber::registry()
+            .with(otel_layer)
+            .with(error_layer)
+            .with(fmt_layer)
+            .try_init()
+            .map_err(|err| Error::AlreadyInitialized(err.into()))?;
+
+        if let Some(tracer_provider) = &guard.tracer_provider {
+            global::set_text_map_propagator(TraceContextPropagator::new());
+            global::set_tracer_provider(tracer_provider.clone());
+        }
+        #[cfg(feature = "metrics")]
+        if let Some(meter_provider) = &guard.meter_provider {
+            global::set_meter_provider(meter_provider.clone());
+        }
+
+        Ok(guard)
+    }
+
+    /// Builds the configured providers, or none when telemetry is disabled.
+    fn build_guard(&mut self, filter_handle: FilterHandle) -> Result<OwiwiGuard> {
         if self.is_disabled() {
-            return self.noop();
+            return Ok(OwiwiGuard {
+                tracer_provider: None,
+                #[cfg(feature = "metrics")]
+                meter_provider: None,
+                filter_handle,
+            });
         }
         let resource = self.build_resource();
 
         #[cfg(feature = "metrics")]
         let meter_provider = {
-            let interval = self.export_interval()?;
-            std::mem::take(&mut self.metrics).build_provider(resource.clone(), interval)?
+            let interval = self.export_interval().map_err(Error::Exporter)?;
+            mem::take(&mut self.metrics).build_provider(resource.clone(), interval)?
         };
-
-        let exporter = std::mem::take(&mut self.traces);
-        let tracer_provider = exporter.build_provider(resource, self.sampler.take())?;
-
-        self.finish(
-            tracer_provider,
-            #[cfg(feature = "metrics")]
-            meter_provider,
-        )
-    }
-
-    /// Sets the global tracing subscriber and returns the provider guard.
-    fn finish(
-        self,
-
-        tracer_provider: SdkTracerProvider,
-        #[cfg(feature = "metrics")] meter_provider: Option<
-            opentelemetry_sdk::metrics::SdkMeterProvider,
-        >,
-    ) -> Result<OwiwiGuard> {
-        let tracer = tracer_provider.tracer(env!("CARGO_PKG_NAME"));
-
-        let (filter_layer, reload_handle) = self.filter_layer().map(reload::Layer::new)?;
-        let export_filter = self.export_filter_layer()?;
-
-        let otel_layer = tracing_opentelemetry::layer()
-            .with_tracer(tracer)
-            .with_filter(export_filter);
-
-        let fmt_layer = self.fmt_layer().with_filter(filter_layer);
-
-        tracing_subscriber::registry()
-            .with(otel_layer)
-            .with(ErrorLayer::default())
-            .with(fmt_layer)
-            .try_init()?;
-
-        #[cfg(feature = "metrics")]
-        if let Some(meter_provider) = &meter_provider {
-            opentelemetry::global::set_meter_provider(meter_provider.clone());
-        }
+        let tracer_provider =
+            mem::take(&mut self.traces).build_provider(resource, self.sampler.take())?;
 
         Ok(OwiwiGuard {
-            tracer_provider,
+            tracer_provider: Some(tracer_provider),
             #[cfg(feature = "metrics")]
             meter_provider,
-            filter_handle: Some(FilterHandle {
-                inner: Box::new(move |filter| {
-                    reload_handle
-                        .reload(filter)
-                        .map_err(|err| ErrorKind::FilterReload(err).into())
-                }),
-            }),
+            filter_handle,
         })
     }
 
     /// Builds an OpenTelemetry [`Resource`].
     fn build_resource(&mut self) -> Resource {
-        let attrs = std::mem::take(&mut self.resource_attrs);
+        let attrs = mem::take(&mut self.resource_attrs);
         let attrs = attrs
             .into_iter()
             .map(|(key, value)| KeyValue::new(key, value));
@@ -267,10 +283,8 @@ impl Owiwi {
 
     /// Returns the metrics export interval, if one is set.
     #[cfg(feature = "metrics")]
-    fn export_interval(&self) -> Result<Option<Duration>> {
-        let invalid = |err: jiff::Error| ErrorKind::ExporterConfig {
-            reason: format!("invalid metrics interval: {err}"),
-        };
+    fn export_interval(&self) -> Result<Option<Duration>, BoxError> {
+        let invalid = |err: jiff::Error| format!("invalid metrics interval: {err}");
 
         let mut interval = self.metrics_interval;
         if interval.is_none()
@@ -304,7 +318,7 @@ impl Owiwi {
     /// Creates a filter layer from the configuration.
     ///
     /// A verbosity flag replaces `RUST_LOG`, and the directives are added to either.
-    fn filter_layer(&self) -> Result<EnvFilter> {
+    fn filter_layer(&self) -> Result<EnvFilter, BoxError> {
         #[cfg(feature = "clap")]
         let (level, flagged): (LevelFilter, bool) = (
             self.verbose.tracing_level_filter(),
@@ -330,7 +344,7 @@ impl Owiwi {
             .fold(filter, EnvFilter::add_directive))
     }
 
-    fn export_filter_layer(&self) -> Result<EnvFilter> {
+    fn export_filter_layer(&self) -> Result<EnvFilter, BoxError> {
         if !self.export_directives.is_empty() {
             let mut filter = EnvFilter::builder().parse("")?;
             for directive in &self.export_directives {
@@ -348,13 +362,6 @@ impl Owiwi {
         self.no_telemetry
             || env_vars::read(env_vars::OTEL_SDK_DISABLED)
                 .is_some_and(|value| value.eq_ignore_ascii_case("true"))
-    }
-
-    fn noop(self) -> Result<OwiwiGuard> {
-        let filter_layer = self.filter_layer()?;
-        let fmt_layer = self.fmt_layer().with_filter(filter_layer);
-        tracing_subscriber::registry().with(fmt_layer).try_init()?;
-        Ok(OwiwiGuard::noop())
     }
 }
 

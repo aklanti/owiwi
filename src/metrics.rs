@@ -48,7 +48,8 @@ impl MetricExporter {
                 let builder = opentelemetry_otlp::MetricExporter::builder().with_tonic();
                 let exporter = config
                     .apply(builder, OTEL_EXPORTER_OTLP_METRICS_ENDPOINT)?
-                    .build()?;
+                    .build()
+                    .map_err(|err| Error::Exporter(err.into()))?;
                 Ok(Some(meter_provider(exporter, resource, interval)))
             }
         }

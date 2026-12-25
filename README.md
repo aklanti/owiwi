@@ -40,12 +40,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     tracing::info!("credential issues");
 
-    guard.shutdown()?;
+    guard.shutdown_async().await?;
     Ok(())
 }
 ```
 
 Keep the returned [`OwiwiGuard`][url-owiwi-guard] until shutdown. Dropping it stops export.
+`shutdown_async` exports the last spans without blocking the runtime, and returns an error if they
+could not be sent. Use `shutdown` in synchronous code.
 
 ## Custom OTLP endpoint
 
@@ -66,7 +68,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .build()
         .try_init()?;
 
-    guard.shutdown()?;
+    guard.shutdown_async().await?;
     Ok(())
 }
 ```
@@ -108,7 +110,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .build()
         .try_init()?;
 
-    guard.shutdown()?;
+    guard.shutdown_async().await?;
     Ok(())
 }
 ```
@@ -133,7 +135,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .build()
         .try_init()?;
 
-    guard.shutdown()?;
+    guard.shutdown_async().await?;
     Ok(())
 }
 ```
@@ -168,7 +170,7 @@ struct Cli {
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let cli = Cli::parse();
     let guard = cli.owiwi.try_init()?;
-    guard.shutdown()?;
+    guard.shutdown_async().await?;
     Ok(())
 }
 ```
