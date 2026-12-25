@@ -140,6 +140,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 ## CLI Integration
 
+Logs go to stderr, in colour when it is a terminal and `NO_COLOR` is unset or empty.
+
 Flatten `Owiwi` into your CLI struct for the non-backend options (service name,
 resource attributes, filters, event format, verbosity, disable flag). Backend
 selection remains programmatic.
@@ -158,7 +160,7 @@ use owiwi::Owiwi;
 
 #[derive(Debug, Clone, Parser)]
 struct Cli {
-    #[command(flatten)]
+    #[command(flatten, next_help_heading = owiwi::HELP_HEADING)]
     owiwi: Owiwi,
 }
 
@@ -183,13 +185,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 ## Environment Variables
 
-Per the [OpenTelemetry spec][url-otel-env] where applicable. With `clap`, each flagged variable also has a CLI flag.
+Per the [OpenTelemetry spec][url-otel-env] where applicable. With `clap`, each flagged variable also has a CLI flag, which wins over it. An empty variable counts as unset.
 
 | Variable | Flag | |
 |----------|------|-|
 | OTEL_SERVICE_NAME | --service-name | Service name |
-| OTEL_SDK_DISABLED | --no-telemetry | Disable telemetry |
-| OTEL_RESOURCE_ATTRIBUTES | --resource-attrs | key=value,key=value |
+| OTEL_SDK_DISABLED | --no-telemetry | Disable telemetry when `true`, in any case |
+| OTEL_RESOURCE_ATTRIBUTES | --resource-attrs | key=value,key=value. The flag adds to the variable |
 | OTEL_EXPORTER_OTLP_ENDPOINT |  | OTLP endpoint |
 | OTEL_EXPORTER_OTLP_TIMEOUT |  | OTLP timeout in milliseconds |
 | OTEL_EXPORTER_OTLP_HEADERS |  | OTLP headers |
@@ -197,7 +199,7 @@ Per the [OpenTelemetry spec][url-otel-env] where applicable. With `clap`, each f
 | OTEL_EXPORTER_OTLP_METRICS_* |  | The three above, for metrics only |
 | OTEL_TRACES_SAMPLER |  | always_on, always_off, traceidratio, or one of these prefixed with parentbased_ |
 | OTEL_TRACES_SAMPLER_ARG |  | Sampler argument (e.g. ratio for traceidratio) |
-| RUST_LOG | --trace-directive | Terminal filter (info, my_crate=debug) |
+| RUST_LOG | --trace-directive | Terminal filter (default: info). `-v` and `-q` replace it |
 | OWIWI_EXPORT_LOG | --export-directive | Export filter (default: info) |
 | OWIWI_METRICS_INTERVAL | --metrics-interval | Metrics export interval (e.g. 30s) |
 

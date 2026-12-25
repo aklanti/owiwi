@@ -26,20 +26,15 @@ pub(crate) enum ErrorKind {
     /// Subscriber initialization failed.
     #[error(transparent)]
     InitSubscriber(#[from] tracing_subscriber::util::TryInitError),
-    /// Invalid trace directive.
-    #[error("parsing RUST_LOG directives: {source}")]
-    ParseDirective {
-        #[from]
-        source: std::env::VarError,
-    },
     /// Invalid filter.
     #[error(transparent)]
     ParseFilter(#[from] tracing_subscriber::filter::ParseError),
     /// Invalid URL.
     #[error(transparent)]
     ParseUrl(#[from] url::ParseError),
-    #[error("unexpected error parsing env filter: {0}")]
-    UnexpectedFilter(String),
+    /// Invalid filter in `RUST_LOG`.
+    #[error(transparent)]
+    ReadFilter(#[from] tracing_subscriber::filter::FromEnvError),
     /// Failed to shut down a provider.
     #[error(transparent)]
     Shutdown(#[from] opentelemetry_sdk::error::OTelSdkError),

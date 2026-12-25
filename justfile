@@ -1,6 +1,7 @@
 set unstable
 
-export RUST_LOG := env("RUST_LOG", "debug")
+# A test checks the default log level.
+unexport RUST_LOG
 
 alias t := test
 

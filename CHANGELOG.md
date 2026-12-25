@@ -27,6 +27,24 @@ the console exporter without one
 
 Remove `OtlpConfig::build_exporter` from the public API
 
+Write logs to stderr instead of stdout, and honour `NO_COLOR`
+
+Show logs from `info` up by default. `-v` and `-q` change the level from there and replace
+`RUST_LOG`, and an empty `RUST_LOG` counts as unset
+
+Read `OTEL_SDK_DISABLED`, `OWIWI_EXPORT_LOG` and `OWIWI_METRICS_INTERVAL` the same way from the
+builder and from clap
+
+Accept `--resource-attrs`, which stopped the program, and `OTEL_RESOURCE_ATTRIBUTES` with clap
+
+Make `Owiwi::service_name` optional. A name set in code or in `OTEL_SERVICE_NAME` wins over
+`service.name` in the resource attributes
+
+Take one comma-separated value per `--trace-directive` and `--export-directive`
+
+Leave the description and help headings of a program that flattens `Owiwi` alone. Set the heading
+with `next_help_heading = owiwi::HELP_HEADING`
+
 ## [1.2.0] - 2026-04-22
 
 ### Changes

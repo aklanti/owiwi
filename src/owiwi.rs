@@ -1,11 +1,16 @@
 //! Tracing and telemetry initialization.
 
-use std::env::VarError;
-use std::error::Error as _;
+use std::io;
+use std::io::IsTerminal;
+#[cfg(feature = "metrics")]
+use std::time::Duration;
 
 use bon::Builder;
 #[cfg(feature = "clap")]
+use clap_verbosity_flag::InfoLevel;
+#[cfg(feature = "clap")]
 use clap_verbosity_flag::Verbosity;
+use opentelemetry::KeyValue;
 use opentelemetry::trace::TracerProvider as _;
 use opentelemetry_sdk::Resource;
 use opentelemetry_sdk::trace::Sampler;
@@ -14,6 +19,7 @@ use tracing::Subscriber;
 use tracing_error::ErrorLayer;
 use tracing_subscriber::filter::Directive;
 use tracing_subscriber::filter::EnvFilter;
+use tracing_subscriber::filter::LevelFilter;
 use tracing_subscriber::layer::Layer;
 use tracing_subscriber::layer::SubscriberExt as _;
 use tracing_subscriber::registry::LookupSpan;
@@ -21,17 +27,12 @@ use tracing_subscriber::reload;
 use tracing_subscriber::util::SubscriberInitExt as _;
 
 use super::FilterHandle;
-#[cfg(feature = "clap")]
-use super::HELP_HEADING;
 use super::OwiwiGuard;
 use super::env_vars;
 use super::error::ErrorKind;
 use super::error::Result;
 use super::trace::TraceExporter;
 use crate::EventFormat;
-
-/// The default service name.
-const DEFAULT_SERVICE_NAME: &str = "unknown_service";
 
 /// Configuration for initializing a [`tracing`] subscriber with OpenTelemetry.
 ///
@@ -41,33 +42,35 @@ const DEFAULT_SERVICE_NAME: &str = "unknown_service";
 #[cfg_attr(
     feature = "clap",
     derive(clap::Args),
-    command(next_help_heading=HELP_HEADING)
+    command(about = None, long_about = None)
 )]
 pub struct Owiwi {
     /// Service name.
     #[cfg_attr(
         feature = "clap",
-        arg(
-            long,
-            help = "Service name for telemetry",
-            default_value = DEFAULT_SERVICE_NAME,
-            env = env_vars::OTEL_SERVICE_NAME,
-        )
+        arg(long, help = "Service name for telemetry [env: OTEL_SERVICE_NAME]")
     )]
-    #[builder(default, into)]
-    pub service_name: String,
-    /// Resource attributes.
+    #[builder(into)]
+    pub service_name: Option<String>,
+    /// Resource attributes, added to the ones in `OTEL_RESOURCE_ATTRIBUTES`.
     #[cfg_attr(
         feature = "clap",
         arg(
-            name = "resource-attributes",
-            long = "resource-attrs",
-            help = "Resource attributes (key=value,key=value)",
-            value_parser = env_vars::parse_key_values,
-            env = env_vars::OTEL_RESOURCE_ATTRIBUTES,
+            long,
+            help = "Resource attributes (key=value,key=value) [env: OTEL_RESOURCE_ATTRIBUTES]",
+            value_parser = env_vars::parse_key_value,
+            value_delimiter = ',',
         )
     )]
-    #[builder(default)]
+    #[builder(
+        default,
+        with = |attrs: impl IntoIterator<Item = (impl Into<String>, impl Into<String>)>| {
+            attrs
+                .into_iter()
+                .map(|(key, value)| (key.into(), value.into()))
+                .collect()
+        }
+    )]
     pub resource_attrs: Vec<(String, String)>,
 
     /// Trace backend. Defaults to OTLP with spec values.
@@ -89,27 +92,20 @@ pub struct Owiwi {
     /// The metrics export interval.
     #[cfg(feature = "metrics")]
     #[cfg_attr(
-    feature = "clap",
-    arg(
-        name = "metrics-interval",
-        long,
-        help = "Metrics export interval (e.g. 30s, 1m)",
-        env = env_vars::OWIWI_METRICS_INTERVAL,
-    ),
-)]
+        feature = "clap",
+        arg(
+            long,
+            help = "Metrics export interval (e.g. 30s, 1m) [env: OWIWI_METRICS_INTERVAL]",
+        )
+    )]
     pub metrics_interval: Option<jiff::SignedDuration>,
 
     /// Trace filter directives to overwrite the default level and `RUST_LOG`.
     #[cfg_attr(
         feature = "clap",
-        arg(
-            long = "trace-directive",
-            help = "Trace filter",
-            value_delimiter = ',',
-            num_args = 1..,
-        )
+        arg(long = "trace-directive", help = "Trace filter", value_delimiter = ',')
     )]
-    #[builder(default)]
+    #[builder(default, with = FromIterator::from_iter)]
     pub tracing_directives: Vec<Directive>,
     /// Filter directives for the OpenTelemetry export layer
     /// Defaults to `info`.
@@ -117,19 +113,16 @@ pub struct Owiwi {
         feature = "clap",
         arg(
             long = "export-directive",
-            help = "Export filter",
+            help = "Export filter [env: OWIWI_EXPORT_LOG]",
             value_delimiter = ',',
-            num_args = 1..,
-            env = env_vars::OWIWI_EXPORT_LOG,
         )
     )]
-    #[builder(default)]
+    #[builder(default, with = FromIterator::from_iter)]
     pub export_directives: Vec<Directive>,
     /// Event output format.
     #[cfg_attr(
         feature = "clap",
         arg(
-            name = "event-format",
             long,
             value_enum,
             help = "Output format for trace events",
@@ -142,17 +135,12 @@ pub struct Owiwi {
     #[cfg(feature = "clap")]
     #[command(flatten)]
     #[builder(default)]
-    pub verbose: Verbosity,
+    pub verbose: Verbosity<InfoLevel>,
 
     /// Disables all telemetry when `true`.
     #[cfg_attr(
         feature = "clap",
-        arg(
-            name = "no-telemetry",
-            long,
-            help = "Disable all telemetry",
-            env = env_vars::OTEL_SDK_DISABLED,
-        )
+        arg(long, help = "Disable all telemetry [env: OTEL_SDK_DISABLED]")
     )]
     #[builder(default)]
     pub no_telemetry: bool,
@@ -197,15 +185,7 @@ impl Owiwi {
 
         #[cfg(feature = "metrics")]
         let meter_provider = {
-            let interval = self
-                .metrics_interval
-                .take()
-                .map(|d| {
-                    std::time::Duration::try_from(d).map_err(|err| ErrorKind::ExporterConfig {
-                        reason: format!("invalid metrics interval: {err}"),
-                    })
-                })
-                .transpose()?;
+            let interval = self.export_interval()?;
             std::mem::take(&mut self.metrics).build_provider(resource.clone(), interval)?
         };
 
@@ -228,7 +208,7 @@ impl Owiwi {
             opentelemetry_sdk::metrics::SdkMeterProvider,
         >,
     ) -> Result<OwiwiGuard> {
-        let tracer = tracer_provider.tracer(self.service_name.clone());
+        let tracer = tracer_provider.tracer(env!("CARGO_PKG_NAME"));
 
         let (filter_layer, reload_handle) = self.filter_layer().map(reload::Layer::new)?;
         let export_filter = self.export_filter_layer()?;
@@ -266,96 +246,88 @@ impl Owiwi {
 
     /// Builds an OpenTelemetry [`Resource`].
     fn build_resource(&mut self) -> Resource {
-        let service_name = if self.service_name.is_empty() {
-            std::env::var(env_vars::OTEL_SERVICE_NAME)
-                .unwrap_or_else(|_| DEFAULT_SERVICE_NAME.to_owned())
-        } else {
-            self.service_name.clone()
-        };
+        let attrs = std::mem::take(&mut self.resource_attrs);
+        let attrs = attrs
+            .into_iter()
+            .map(|(key, value)| KeyValue::new(key, value));
+        let builder = Resource::builder().with_attributes(attrs);
 
-        let attrs = {
-            let taken = std::mem::take(&mut self.resource_attrs);
-            if taken.is_empty() {
-                std::env::var(env_vars::OTEL_RESOURCE_ATTRIBUTES)
-                    .ok()
-                    .and_then(|raw| env_vars::parse_key_values(&raw).ok())
-                    .unwrap_or_default()
-            } else {
-                taken
-            }
-        };
-
-        Resource::builder()
-            .with_service_name(service_name)
-            .with_attributes(
-                attrs
-                    .into_iter()
-                    .map(|(k, v)| opentelemetry::KeyValue::new(k, v)),
-            )
-            .build()
+        // The SDK lets `service.name` from the attributes replace the variable.
+        let service_name = self
+            .service_name
+            .take()
+            .filter(|name| !name.is_empty())
+            .or_else(|| env_vars::read(env_vars::OTEL_SERVICE_NAME));
+        match service_name {
+            Some(name) => builder.with_service_name(name),
+            None => builder,
+        }
+        .build()
     }
 
-    /// Creates a formatting layer.
-    fn fmt_layer<S>(&self) -> impl Layer<S>
+    /// Returns the metrics export interval, if one is set.
+    #[cfg(feature = "metrics")]
+    fn export_interval(&self) -> Result<Option<Duration>> {
+        let invalid = |err: jiff::Error| ErrorKind::ExporterConfig {
+            reason: format!("invalid metrics interval: {err}"),
+        };
+
+        let mut interval = self.metrics_interval;
+        if interval.is_none()
+            && let Some(value) = env_vars::read(env_vars::OWIWI_METRICS_INTERVAL)
+        {
+            interval = Some(value.parse().map_err(invalid)?);
+        }
+        Ok(interval
+            .map(Duration::try_from)
+            .transpose()
+            .map_err(invalid)?)
+    }
+
+    /// Creates a formatting layer that writes to stderr.
+    fn fmt_layer<S>(&self) -> Box<dyn Layer<S> + Send + Sync>
     where
         S: Subscriber + for<'span> LookupSpan<'span>,
     {
-        let layer: Box<dyn Layer<_> + Send + Sync> = match self.event_format {
-            EventFormat::Compact => {
-                let format = self.event_format.compact();
-                Box::new(tracing_subscriber::fmt::layer().event_format(format))
-            }
+        let color = io::stderr().is_terminal() && env_vars::read("NO_COLOR").is_none();
+        let layer = tracing_subscriber::fmt::layer()
+            .with_writer(io::stderr)
+            .with_ansi(color);
 
-            EventFormat::Full => {
-                let format = self.event_format.full();
-                Box::new(tracing_subscriber::fmt::layer().event_format(format))
-            }
-            EventFormat::Pretty => {
-                let format = self.event_format.pretty();
-                Box::new(tracing_subscriber::fmt::layer().event_format(format))
-            }
-        };
-
-        layer
+        match self.event_format {
+            EventFormat::Compact => layer.event_format(self.event_format.compact()).boxed(),
+            EventFormat::Full => layer.event_format(self.event_format.full()).boxed(),
+            EventFormat::Pretty => layer.event_format(self.event_format.pretty()).boxed(),
+        }
     }
 
     /// Creates a filter layer from the configuration.
+    ///
+    /// A verbosity flag replaces `RUST_LOG`, and the directives are added to either.
     fn filter_layer(&self) -> Result<EnvFilter> {
-        let mut layer = match EnvFilter::try_from_default_env() {
-            Ok(layer) => layer,
-            Err(err) => {
-                if let Some(source) = err.source() {
-                    match source.downcast_ref::<VarError>() {
-                        Some(VarError::NotPresent) => (),
-                        Some(err) => {
-                            tracing::error!("{err:?}");
-                            return Err(ErrorKind::ParseDirective {
-                                source: err.clone(),
-                            }
-                            .into());
-                        }
-                        None => {
-                            tracing::error!("{err:?}");
-                            return Err(ErrorKind::UnexpectedFilter(err.to_string()).into());
-                        }
-                    }
-                }
-                if self.tracing_directives.is_empty() {
-                    #[cfg(feature = "clap")]
-                    let level = self.verbose.tracing_level().unwrap_or(tracing::Level::INFO);
-                    #[cfg(not(feature = "clap"))]
-                    let level = tracing::Level::INFO;
-                    EnvFilter::try_new(level.as_str())?
-                } else {
-                    EnvFilter::builder().parse("")?
-                }
-            }
+        #[cfg(feature = "clap")]
+        let (level, flagged): (LevelFilter, bool) = (
+            self.verbose.tracing_level_filter(),
+            self.verbose.is_present(),
+        );
+        #[cfg(not(feature = "clap"))]
+        let (level, flagged) = (LevelFilter::INFO, false);
+
+        let mut builder = EnvFilter::builder();
+        if flagged || self.tracing_directives.is_empty() {
+            builder = builder.with_default_directive(level.into());
+        }
+        let filter = if flagged {
+            builder.parse("")?
+        } else {
+            builder.from_env()?
         };
 
-        for directive in &self.tracing_directives {
-            layer = layer.add_directive(directive.clone());
-        }
-        Ok(layer)
+        Ok(self
+            .tracing_directives
+            .iter()
+            .cloned()
+            .fold(filter, EnvFilter::add_directive))
     }
 
     fn export_filter_layer(&self) -> Result<EnvFilter> {
@@ -368,32 +340,14 @@ impl Owiwi {
             return Ok(filter);
         }
 
-        #[cfg(not(feature = "clap"))]
-        if let Ok(val) = std::env::var(env_vars::OWIWI_EXPORT_LOG) {
-            return Ok(EnvFilter::try_new(val)?);
-        }
-
-        Ok(EnvFilter::try_new("info")?)
+        let directives = env_vars::read(env_vars::OWIWI_EXPORT_LOG);
+        Ok(EnvFilter::try_new(directives.as_deref().unwrap_or("info"))?)
     }
 
-    #[allow(
-        clippy::missing_const_for_fn,
-        reason = "cannot be constify when clap is enabled"
-    )]
     fn is_disabled(&self) -> bool {
-        if self.no_telemetry {
-            return true;
-        }
-
-        #[cfg(not(feature = "clap"))]
-        {
-            return std::env::var(env_vars::OTEL_SDK_DISABLED)
-                .map(|v| v.eq_ignore_ascii_case("true"))
-                .unwrap_or(false);
-        }
-
-        #[cfg(feature = "clap")]
-        false
+        self.no_telemetry
+            || env_vars::read(env_vars::OTEL_SDK_DISABLED)
+                .is_some_and(|value| value.eq_ignore_ascii_case("true"))
     }
 
     fn noop(self) -> Result<OwiwiGuard> {
@@ -443,10 +397,7 @@ mod tests {
     #[gtest]
     fn build_resource_with_custom_attributes() {
         let mut owiwi = Owiwi::builder()
-            .resource_attrs(vec![
-                ("env".to_owned(), "staging".to_owned()),
-                ("region".to_owned(), "us-east-1".to_owned()),
-            ])
+            .resource_attrs([("env", "staging"), ("region", "us-east-1")])
             .build();
 
         let resource = owiwi.build_resource();
@@ -458,7 +409,78 @@ mod tests {
     #[gtest]
     fn filter_layer_defaults_to_info() {
         let owiwi = Owiwi::default();
-        let filter = owiwi.filter_layer();
-        expect_that!(filter, ok(anything()));
+        let filter = owiwi.filter_layer().expect("a valid filter");
+        expect_that!(filter.max_level_hint(), some(eq(LevelFilter::INFO)));
+    }
+
+    #[gtest]
+    fn explicit_service_name_replaces_attribute() {
+        let mut owiwi = Owiwi::builder()
+            .service_name("api")
+            .resource_attrs([("service.name", "web")])
+            .build();
+
+        let resource = owiwi.build_resource();
+        let name = resource.get(&Key::new("service.name"));
+        expect_that!(name.map(|value| value.to_string()), some(eq("api")));
+    }
+}
+
+#[cfg(all(test, feature = "clap"))]
+mod cli_tests {
+    use clap::CommandFactory;
+    use clap::Parser;
+    use googletest::expect_that;
+    use googletest::gtest;
+    use googletest::matchers::elements_are;
+    use googletest::matchers::eq;
+    use googletest::matchers::none;
+    use googletest::matchers::some;
+    use rstest::rstest;
+
+    use super::*;
+
+    #[derive(Debug, Parser)]
+    struct Cli {
+        #[command(flatten)]
+        owiwi: Owiwi,
+        input: Option<String>,
+    }
+
+    #[gtest]
+    fn resource_attrs_flag_splits_list() {
+        let cli =
+            Cli::try_parse_from(["app", "--resource-attrs", "a=1,b=2"]).expect("valid arguments");
+
+        expect_that!(
+            &cli.owiwi.resource_attrs,
+            elements_are![(eq("a"), eq("1")), (eq("b"), eq("2"))]
+        );
+    }
+
+    #[gtest]
+    fn trace_directive_flag_takes_one_value() {
+        let cli = Cli::try_parse_from(["app", "--trace-directive", "info", "input.txt"])
+            .expect("valid arguments");
+
+        expect_that!(cli.input.as_deref(), some(eq("input.txt")));
+    }
+
+    #[gtest]
+    #[rstest]
+    #[case("-v", LevelFilter::DEBUG)]
+    #[case("-q", LevelFilter::WARN)]
+    fn verbosity_flag_sets_terminal_level(#[case] flag: &str, #[case] expected: LevelFilter) {
+        let cli = Cli::try_parse_from(["app", flag]).expect("valid arguments");
+
+        let filter = cli.owiwi.filter_layer().expect("a valid filter");
+        expect_that!(filter.max_level_hint(), some(eq(expected)));
+    }
+
+    #[gtest]
+    fn flattened_options_set_no_description() {
+        let command = Cli::command();
+        expect_that!(command.get_about().map(ToString::to_string), none());
+        expect_that!(command.get_long_about().map(ToString::to_string), none());
     }
 }

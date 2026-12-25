@@ -1,8 +1,6 @@
 //! Trace output formatting styles.
 
 use std::fmt;
-use std::io::IsTerminal;
-use std::io::{self};
 use std::str::FromStr;
 
 use tracing_subscriber::fmt::format::Compact;
@@ -43,7 +41,7 @@ impl EventFormat {
     /// Returns a full verbose formatter with timestamps.
     #[must_use]
     pub fn full(&self) -> Format<Full, SystemTime> {
-        Format::default().with_ansi(io::stderr().is_terminal())
+        Format::default()
     }
 
     /// Returns a multi-line, indented formatter for local development.

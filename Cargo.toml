@@ -25,7 +25,7 @@ serde = ["dep:serde", "jiff/serde", "secrecy/serde"]
 # Compile-time-checked builder generator
 bon = "3"
 # A command line argument parser
-clap = { version = "4", optional = true, features = ["derive", "env"] }
+clap = { version = "4", optional = true, features = ["derive"] }
 # Easily add a `--verbose` flag to CLI
 clap-verbosity-flag = { version = "3", optional = true, default-features = false, features = ["tracing"] }
 http = "1"

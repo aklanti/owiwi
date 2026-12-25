@@ -1,4 +1,3 @@
-use std::env;
 use std::time::Duration;
 
 use bon::Builder;
@@ -17,6 +16,7 @@ use secrecy::SecretString;
 use tokio::runtime::Handle;
 use url::Url;
 
+use crate::env_vars;
 use crate::error::Error;
 use crate::error::ErrorKind;
 
@@ -98,7 +98,7 @@ impl OtlpConfig {
         // The exporter reads an address without a scheme as HTTPS.
         [endpoint_variable, OTEL_EXPORTER_OTLP_ENDPOINT]
             .into_iter()
-            .find_map(|name| env::var(name).ok().filter(|value| !value.is_empty()))
+            .find_map(env_vars::read)
             .is_some_and(|endpoint| !endpoint.starts_with("http://"))
     }
 
