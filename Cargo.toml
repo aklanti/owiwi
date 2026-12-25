@@ -60,11 +60,10 @@ url = { version = "2.5", features = ["serde"] }
 
 [dev-dependencies]
 # A rich assertion and matcher library inspired by GoogleTest for C++
-googletest = { version = "0.14", features = ["proptest"] }
-# A property-based testing and shrinking library
-proptest = "1.12"
+googletest = "0.14"
 # Enable fixture based testing
 rstest = "0.28"
+serde_json = "1"
 # Asynchronous runtime
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
 

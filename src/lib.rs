@@ -32,12 +32,18 @@ pub use error::Result;
 #[doc(inline)]
 pub use format::EventFormat;
 #[doc(inline)]
+pub use format::ParseEventFormatError;
+#[doc(inline)]
 pub use guard::FilterHandle;
 #[doc(inline)]
 pub use guard::OwiwiGuard;
 #[doc(inline)]
 #[cfg(feature = "metrics")]
 pub use metrics::MetricExporter;
+pub use opentelemetry_otlp::tonic_types::transport::ClientTlsConfig;
+pub use opentelemetry_sdk::trace::Sampler;
+#[doc(inline)]
+pub use owiwi::HELP_HEADING;
 #[doc(inline)]
 pub use owiwi::Owiwi;
 #[cfg(feature = "honeycomb")]
@@ -47,5 +53,5 @@ pub use trace::HoneycombConfig;
 pub use trace::OtlpConfig;
 #[doc(inline)]
 pub use trace::TraceExporter;
-/// Help heading for telemetry options.
-pub const HELP_HEADING: &str = "Telemetry";
+pub use tracing_subscriber::filter::Directive;
+pub use tracing_subscriber::filter::EnvFilter;

@@ -14,6 +14,7 @@ pub use otlp::OtlpConfig;
 use crate::error::Error;
 
 /// The trace backend.
+#[non_exhaustive]
 #[derive(Clone, Debug)]
 pub enum TraceExporter {
     /// Export span to stdout.
@@ -30,7 +31,7 @@ pub enum TraceExporter {
 
 impl TraceExporter {
     /// Builds the tracer provider from the exporter backend.
-    pub fn build_provider(
+    pub(crate) fn build_provider(
         self,
         resource: Resource,
         sampler: Option<Sampler>,

@@ -202,7 +202,7 @@ Per the [OpenTelemetry spec][url-otel-env] where applicable. With `clap`, each f
 | OTEL_TRACES_SAMPLER |  | always_on, always_off, traceidratio, or one of these prefixed with parentbased_ |
 | OTEL_TRACES_SAMPLER_ARG |  | Sampler argument (e.g. ratio for traceidratio) |
 | RUST_LOG | --trace-directive | Terminal filter (default: info). `-v` and `-q` replace it |
-| OWIWI_EXPORT_LOG | --export-directive | Export filter (default: info) |
+| OWIWI_EXPORT_LOG | --export-directive | Export filter (default: info). Name `h2` in it to export the spans of that crate |
 | OWIWI_METRICS_INTERVAL | --metrics-interval | Metrics export interval (e.g. 30s) |
 
 ## Features
@@ -210,14 +210,14 @@ Per the [OpenTelemetry spec][url-otel-env] where applicable. With `clap`, each f
 | Feature | | Default |
 |---------|--|---------|
 | clap | CLI flags via [clap::Args][url-clap-args] | yes |
-| serde | [Deserialize][url-serde-deserialize] on config types | yes |
+| serde | [Deserialize][url-serde-deserialize] on `OtlpConfig`, `HoneycombConfig` and `EventFormat` | yes |
 | console | Stdout exporters | no |
 | honeycomb | [Honeycomb](https://honeycomb.io) exporter | no |
 | metrics | Metrics via SdkMeterProvider | no |
 
 ## MSRV
 
-1.98.0
+1.100
 
 ## Acknowledgments
 

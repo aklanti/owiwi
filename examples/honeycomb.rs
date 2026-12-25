@@ -6,7 +6,6 @@
 //! HONEYCOMB_API_KEY=your-key cargo run --example honeycomb --features honeycomb
 //! ```
 
-#![allow(warnings)]
 use std::time::Duration;
 
 use owiwi::HoneycombConfig;
@@ -22,7 +21,7 @@ async fn main() -> owiwi::Result<()> {
         .api_key(api_key.into())
         .timeout(Duration::from_secs(5))
         .build();
-    let mut owiwi = Owiwi::builder()
+    let owiwi = Owiwi::builder()
         .service_name("honeycomb-example")
         .traces(TraceExporter::Honeycomb(config))
         .build();

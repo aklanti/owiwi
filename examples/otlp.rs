@@ -7,8 +7,6 @@
 //! cargo run --example otlp
 //! ```
 
-#![allow(warnings)]
-
 use std::time::Duration;
 
 use owiwi::OtlpConfig;
@@ -17,7 +15,7 @@ use owiwi::TraceExporter;
 
 #[tokio::main]
 async fn main() -> owiwi::Result<()> {
-    let mut owiwi = Owiwi::builder()
+    let owiwi = Owiwi::builder()
         .service_name("otlp-example")
         .traces(TraceExporter::Otlp(
             OtlpConfig::builder()

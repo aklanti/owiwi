@@ -23,6 +23,7 @@ use tracing_error::ErrorLayer;
 use tracing_subscriber::filter::Directive;
 use tracing_subscriber::filter::EnvFilter;
 use tracing_subscriber::filter::LevelFilter;
+use tracing_subscriber::fmt::format::Format;
 use tracing_subscriber::layer::Layer;
 use tracing_subscriber::layer::SubscriberExt as _;
 use tracing_subscriber::registry::LookupSpan;
@@ -38,10 +39,14 @@ use super::error::Result;
 use super::trace::TraceExporter;
 use crate::EventFormat;
 
+/// Help heading for telemetry options.
+pub const HELP_HEADING: &str = "Telemetry";
+
 /// Configuration for initializing a [`tracing`] subscriber with OpenTelemetry.
 ///
 /// When the `clap` feature is enabled, this type can be flattened into a CLI parser.
 #[must_use]
+#[non_exhaustive]
 #[derive(Clone, Debug, Builder)]
 #[cfg_attr(
     feature = "clap",
@@ -104,15 +109,16 @@ pub struct Owiwi {
     )]
     pub metrics_interval: Option<jiff::SignedDuration>,
 
-    /// Trace filter directives to overwrite the default level and `RUST_LOG`.
+    /// Terminal filter directives, added to the ones in `RUST_LOG`.
     #[cfg_attr(
         feature = "clap",
         arg(long = "trace-directive", help = "Trace filter", value_delimiter = ',')
     )]
     #[builder(default, with = FromIterator::from_iter)]
     pub tracing_directives: Vec<Directive>,
-    /// Filter directives for the OpenTelemetry export layer
-    /// Defaults to `info`.
+    /// Filter directives for the OpenTelemetry export layer, used in place of `OWIWI_EXPORT_LOG`.
+    ///
+    /// Defaults to `info`. Spans of the `h2` crate are left out unless a directive names it.
     #[cfg_attr(
         feature = "clap",
         arg(
@@ -308,10 +314,13 @@ impl Owiwi {
             .with_writer(io::stderr)
             .with_ansi(color);
 
+        let format: Format = Format::default();
         match self.event_format {
-            EventFormat::Compact => layer.event_format(self.event_format.compact()).boxed(),
-            EventFormat::Full => layer.event_format(self.event_format.full()).boxed(),
-            EventFormat::Pretty => layer.event_format(self.event_format.pretty()).boxed(),
+            EventFormat::Compact => layer
+                .event_format(format.compact().with_target(false).without_time())
+                .boxed(),
+            EventFormat::Full => layer.event_format(format).boxed(),
+            EventFormat::Pretty => layer.event_format(format.pretty()).boxed(),
         }
     }
 
@@ -344,18 +353,21 @@ impl Owiwi {
             .fold(filter, EnvFilter::add_directive))
     }
 
+    /// Creates the filter of the export layer from the configuration.
     fn export_filter_layer(&self) -> Result<EnvFilter, BoxError> {
-        if !self.export_directives.is_empty() {
-            let mut filter = EnvFilter::builder().parse("")?;
-            for directive in &self.export_directives {
-                filter = filter.add_directive(directive.clone());
-            }
+        let directives = if self.export_directives.is_empty() {
+            env_vars::read(env_vars::OWIWI_EXPORT_LOG).unwrap_or_else(|| "info".to_owned())
+        } else {
+            "error".to_owned()
+        };
+        // At TRACE, the h2 spans of one export would be sent by the next one.
+        let filter = EnvFilter::try_new(format!("h2=off,{directives}"))?;
 
-            return Ok(filter);
-        }
-
-        let directives = env_vars::read(env_vars::OWIWI_EXPORT_LOG);
-        Ok(EnvFilter::try_new(directives.as_deref().unwrap_or("info"))?)
+        Ok(self
+            .export_directives
+            .iter()
+            .cloned()
+            .fold(filter, EnvFilter::add_directive))
     }
 
     fn is_disabled(&self) -> bool {
@@ -369,10 +381,8 @@ impl Owiwi {
 mod tests {
     use googletest::expect_that;
     use googletest::gtest;
-    use googletest::matchers::anything;
+    use googletest::matchers::contains_substring;
     use googletest::matchers::eq;
-    use googletest::matchers::ok;
-    use googletest::matchers::pat;
     use googletest::matchers::some;
     use opentelemetry::Key;
 
@@ -382,8 +392,6 @@ mod tests {
     fn build_resource_sets_service_name() {
         let mut owiwi = Owiwi::builder().service_name("test_service").build();
         let resource = owiwi.build_resource();
-        expect_that!(resource, pat!(Resource { .. }));
-        expect_that!(resource.is_empty(), eq(false));
         let key = Key::new("service.name");
         let name = resource.get(&key).map(|v| String::from(v.as_str()));
         expect_that!(name, some(eq("test_service")));
@@ -398,7 +406,18 @@ mod tests {
             ])
             .build();
 
-        expect_that!(owiwi.filter_layer(), ok(anything()));
+        let filter = owiwi.filter_layer().expect("a valid filter");
+        expect_that!(filter.max_level_hint(), some(eq(LevelFilter::DEBUG)));
+    }
+
+    #[gtest]
+    fn trace_export_directive_keeps_h2_off() {
+        let owiwi = Owiwi::builder()
+            .export_directives([LevelFilter::TRACE.into()])
+            .build();
+
+        let filter = owiwi.export_filter_layer().expect("a valid filter");
+        expect_that!(filter.to_string(), contains_substring("h2=off"));
     }
 
     #[gtest]

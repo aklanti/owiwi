@@ -1,7 +1,5 @@
 //! Minimal console exporter setup.
 
-#![allow(warnings)]
-
 use owiwi::Owiwi;
 use owiwi::TraceExporter;
 

@@ -12,10 +12,11 @@ use crate::Error;
 use crate::OtlpConfig;
 
 /// The metric backend.
-#[allow(
+#[expect(
     clippy::large_enum_variant,
     reason = "short-lived init value, not stored"
 )]
+#[non_exhaustive]
 #[derive(Clone, Debug, Default)]
 pub enum MetricExporter {
     /// Export metrics to stdout on a periodical interval.
@@ -32,7 +33,7 @@ impl MetricExporter {
     /// Builds the meter provider for this backend.
     ///
     /// It returns `None` when no backend is configured.
-    pub fn build_provider(
+    pub(crate) fn build_provider(
         self,
         resource: Resource,
         interval: Option<Duration>,

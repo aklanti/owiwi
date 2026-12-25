@@ -27,13 +27,22 @@ use crate::error::Result;
 /// `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`, then from the shared one, such as
 /// `OTEL_EXPORTER_OTLP_ENDPOINT`.
 #[must_use]
+#[non_exhaustive]
 #[derive(Clone, Debug, Default, Builder)]
-#[cfg_attr(feature = "serde", derive(serde::Deserialize))]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Deserialize),
+    serde(default, deny_unknown_fields)
+)]
 pub struct OtlpConfig {
     /// Exporter endpoint.
     pub endpoint: Option<Url>,
 
     /// Export timeout.
+    #[cfg_attr(
+        feature = "serde",
+        serde(deserialize_with = "jiff::fmt::serde::unsigned_duration::optional::deserialize")
+    )]
     pub timeout: Option<Duration>,
 
     /// Additional gRPC metadata headers.
@@ -184,6 +193,14 @@ mod tests {
             .headers([("authorization", "Bearer hunter2")])
             .build();
         expect_that!(format!("{config:?}"), not(contains_substring("hunter2")));
+    }
+
+    #[cfg(feature = "serde")]
+    #[gtest]
+    fn deserialize_reads_partial_settings() {
+        let config: OtlpConfig =
+            serde_json::from_str(r#"{ "timeout": "10s" }"#).expect("valid settings");
+        expect_that!(config.timeout, some(eq(Duration::from_secs(10))));
     }
 
     #[gtest]

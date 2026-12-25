@@ -56,6 +56,19 @@ Install the global tracer provider and the W3C trace context propagator
 
 Stop enabling every TRACE span and event through `ErrorLayer`, which now records spans from INFO up
 
+Mark `Owiwi` and the exporter types `#[non_exhaustive]`. Build them with their builders
+
+Remove `TraceExporter::build_provider`, `MetricExporter::build_provider` and the formatter methods
+of `EventFormat` from the public API
+
+Re-export `ClientTlsConfig`, `Directive`, `EnvFilter` and `Sampler`, and export
+`ParseEventFormatError`
+
+Read a `timeout` such as `"10s"` and lowercase `EventFormat` names from settings files, let
+`OtlpConfig` leave out any field, and reject unknown fields
+
+Leave the spans of the `h2` crate out of the export unless a directive names it
+
 ## [1.2.0] - 2026-04-22
 
 ### Changes
