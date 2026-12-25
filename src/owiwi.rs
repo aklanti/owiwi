@@ -172,18 +172,22 @@ impl Owiwi {
     /// # Errors
     ///
     /// Returns an error when an exporter or filter is invalid, a global subscriber is already set,
-    /// or no Tokio runtime is running.
+    /// or an OTLP exporter has no Tokio runtime.
     ///
     /// # Examples
     ///
     /// ```no_run
     /// use owiwi::Owiwi;
     ///
-    /// let guard = Owiwi::builder()
-    ///     .service_name("owiwi-test")
-    ///     .build()
-    ///     .try_init()?;
-    /// # Ok::<_, owiwi::Error>(())
+    /// #[tokio::main]
+    /// async fn main() -> owiwi::Result<()> {
+    ///     let guard = Owiwi::builder()
+    ///         .service_name("owiwi-test")
+    ///         .build()
+    ///         .try_init()?;
+    ///
+    ///     guard.shutdown()
+    /// }
     /// ```
     pub fn try_init(mut self) -> Result<OwiwiGuard> {
         if self.is_disabled() {
@@ -224,9 +228,6 @@ impl Owiwi {
             opentelemetry_sdk::metrics::SdkMeterProvider,
         >,
     ) -> Result<OwiwiGuard> {
-        if tokio::runtime::Handle::try_current().is_err() {
-            return Err(ErrorKind::NoTokioRuntime.into());
-        }
         let tracer = tracer_provider.tracer(self.service_name.clone());
 
         let (filter_layer, reload_handle) = self.filter_layer().map(reload::Layer::new)?;

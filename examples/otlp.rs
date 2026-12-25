@@ -15,14 +15,15 @@ use owiwi::OtlpConfig;
 use owiwi::Owiwi;
 use owiwi::TraceExporter;
 
-fn main() -> owiwi::Result<()> {
+#[tokio::main]
+async fn main() -> owiwi::Result<()> {
     let mut owiwi = Owiwi::builder()
         .service_name("otlp-example")
         .traces(TraceExporter::Otlp(
             OtlpConfig::builder()
                 .endpoint("http://localhost:4317".parse().expect("valid URL"))
                 .timeout(Duration::from_secs(10))
-                .headers(vec![("x-custom-header".into(), "value".into())])
+                .headers([("x-custom-header", "value")])
                 .build(),
         ))
         .build();

@@ -1,37 +1,54 @@
+use std::env;
 use std::time::Duration;
 
 use bon::Builder;
-use jiff::SignedDuration;
+use http::HeaderMap;
+use http::HeaderName;
+use http::HeaderValue;
+use opentelemetry_otlp::OTEL_EXPORTER_OTLP_ENDPOINT;
+use opentelemetry_otlp::OTEL_EXPORTER_OTLP_TRACES_ENDPOINT;
 use opentelemetry_otlp::SpanExporter;
 use opentelemetry_otlp::WithExportConfig;
 use opentelemetry_otlp::WithTonicConfig;
 use opentelemetry_otlp::tonic_types::metadata::MetadataMap;
 use opentelemetry_otlp::tonic_types::transport::ClientTlsConfig;
+use secrecy::ExposeSecret;
+use secrecy::SecretString;
+use tokio::runtime::Handle;
 use url::Url;
 
-use crate::env_vars;
 use crate::error::Error;
 use crate::error::ErrorKind;
 
-/// The default OTLP endpoint.
-const DEFAULT_OTLP_ENDPOINT: &str = "http://localhost:4317";
-/// Default timeout value.
-const DEFAULT_OTLP_TIMEOUT: Duration = Duration::from_secs(10);
-
-/// Configuration for an OTLP span exporter.
+/// Configuration for an OTLP exporter.
+///
+/// An endpoint or timeout that is not set comes from the variable of the exported signal, such as
+/// `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`, then from the shared one, such as
+/// `OTEL_EXPORTER_OTLP_ENDPOINT`.
 #[must_use]
-#[derive(Clone, Debug, Builder)]
+#[derive(Clone, Debug, Default, Builder)]
 #[cfg_attr(feature = "serde", derive(serde::Deserialize))]
 pub struct OtlpConfig {
     /// Exporter endpoint.
-    pub endpoint: Url,
+    pub endpoint: Option<Url>,
 
     /// Export timeout.
-    pub timeout: Duration,
+    pub timeout: Option<Duration>,
 
     /// Additional gRPC metadata headers.
-    #[builder(default)]
-    pub headers: Vec<(String, String)>,
+    ///
+    /// The exporter also sends the headers of the environment variables, and those replace a
+    /// header of the same name.
+    #[builder(
+        default,
+        with = |headers: impl IntoIterator<Item = (impl Into<String>, impl Into<SecretString>)>| {
+            headers
+                .into_iter()
+                .map(|(name, value)| (name.into(), value.into()))
+                .collect()
+        }
+    )]
+    pub headers: Vec<(String, SecretString)>,
 
     /// A TLS configuration to use instead of the system roots.
     #[cfg_attr(feature = "serde", serde(skip))]
@@ -40,65 +57,68 @@ pub struct OtlpConfig {
 
 impl OtlpConfig {
     /// Builds the OTLP span exporter from this configuration.
-    pub fn build_exporter(self) -> Result<SpanExporter, Error> {
-        let metadata = self.metadata()?;
+    pub(crate) fn build_exporter(self) -> Result<SpanExporter, Error> {
+        let builder = SpanExporter::builder().with_tonic();
+        let builder = self.apply(builder, OTEL_EXPORTER_OTLP_TRACES_ENDPOINT)?;
+        Ok(builder.build()?)
+    }
 
-        let mut builder = SpanExporter::builder()
-            .with_tonic()
-            .with_endpoint(self.endpoint.as_ref())
-            .with_timeout(self.timeout)
-            .with_metadata(metadata);
+    /// Applies this configuration to the builder of the signal whose endpoint variable is given.
+    pub(crate) fn apply<B>(self, builder: B, endpoint_variable: &str) -> Result<B, Error>
+    where
+        B: WithExportConfig + WithTonicConfig,
+    {
+        // The gRPC channel spawns a task, which panics outside a runtime.
+        if Handle::try_current().is_err() {
+            return Err(ErrorKind::NoTokioRuntime.into());
+        }
 
-        if self.endpoint.scheme() == "https" {
+        let mut builder = builder.with_metadata(self.metadata()?);
+        if self.uses_tls(endpoint_variable) {
             let tls = self
                 .tls_config
                 .unwrap_or_else(|| ClientTlsConfig::default().with_enabled_roots());
             builder = builder.with_tls_config(tls);
         }
-
-        Ok(builder.build()?)
-    }
-
-    /// Builds the gRPC metadata map from all header sources.
-    fn metadata(&self) -> Result<MetadataMap, Error> {
-        let mut map = MetadataMap::with_capacity(self.headers.len());
-        for (key, val) in &self.headers {
-            let val = val.try_into().map_err(|_err| ErrorKind::ExporterConfig {
-                reason: format!("invalid metadata value for header `{key}`"),
-            })?;
-            map.entry(key.as_str())
-                .map_err(|_err| ErrorKind::ExporterConfig {
-                    reason: format!("invalid metadata key `{key}`"),
-                })?
-                .or_insert(val);
+        if let Some(endpoint) = self.endpoint {
+            builder = builder.with_endpoint(endpoint);
         }
-        Ok(map)
+        if let Some(timeout) = self.timeout {
+            builder = builder.with_timeout(timeout);
+        }
+        Ok(builder)
     }
-}
 
-impl Default for OtlpConfig {
-    fn default() -> Self {
-        let endpoint = std::env::var(env_vars::OTEL_EXPORTER_OTLP_ENDPOINT)
-            .ok()
-            .and_then(|s| s.parse().ok())
-            .unwrap_or_else(|| DEFAULT_OTLP_ENDPOINT.parse().expect("valid URL"));
+    /// Returns `true` if the exporter connects to its endpoint over TLS.
+    fn uses_tls(&self, endpoint_variable: &str) -> bool {
+        if let Some(endpoint) = &self.endpoint {
+            return endpoint.scheme() == "https";
+        }
 
-        let timeout = std::env::var(env_vars::OTEL_EXPORTER_OTLP_TIMEOUT)
-            .ok()
-            .and_then(|s| s.parse::<SignedDuration>().ok())
-            .and_then(|d| Duration::try_from(d).ok())
-            .unwrap_or(DEFAULT_OTLP_TIMEOUT);
+        // The exporter reads an address without a scheme as HTTPS.
+        [endpoint_variable, OTEL_EXPORTER_OTLP_ENDPOINT]
+            .into_iter()
+            .find_map(|name| env::var(name).ok().filter(|value| !value.is_empty()))
+            .is_some_and(|endpoint| !endpoint.starts_with("http://"))
+    }
 
-        let headers = std::env::var(env_vars::OTEL_EXPORTER_OTLP_HEADERS)
-            .ok()
-            .and_then(|s| env_vars::parse_key_values(&s).ok())
-            .unwrap_or_default();
-
-        Self::builder()
-            .endpoint(endpoint)
-            .timeout(timeout)
-            .headers(headers)
-            .build()
+    /// Builds the gRPC metadata from the configured headers.
+    fn metadata(&self) -> Result<MetadataMap, Error> {
+        let mut headers = HeaderMap::with_capacity(self.headers.len());
+        for (name, value) in &self.headers {
+            let key =
+                HeaderName::try_from(name.as_str()).map_err(|_err| ErrorKind::ExporterConfig {
+                    reason: format!("invalid metadata key `{name}`"),
+                })?;
+            let mut value = HeaderValue::try_from(value.expose_secret()).map_err(|_err| {
+                ErrorKind::ExporterConfig {
+                    reason: format!("invalid metadata value for header `{name}`"),
+                }
+            })?;
+            value.set_sensitive(true);
+            headers.append(key, value);
+        }
+        Ok(MetadataMap::from_headers(headers))
     }
 }
 
@@ -107,8 +127,10 @@ mod tests {
     use googletest::expect_that;
     use googletest::gtest;
     use googletest::matchers::anything;
+    use googletest::matchers::contains_substring;
     use googletest::matchers::eq;
     use googletest::matchers::err;
+    use googletest::matchers::not;
     use googletest::matchers::ok;
     use googletest::matchers::some;
 
@@ -149,9 +171,24 @@ mod tests {
     }
 
     #[gtest]
-    fn default_config_has_spec_values() {
-        let config = OtlpConfig::default();
-        expect_that!(config.endpoint.as_str(), eq("http://localhost:4317/"));
-        expect_that!(config.timeout, eq(Duration::from_secs(10)));
+    fn metadata_keeps_repeated_headers() {
+        let config = OtlpConfig::builder()
+            .headers([("x-tenant", "blue"), ("x-tenant", "green")])
+            .build();
+        let metadata = config.metadata().expect("valid metadata");
+        expect_that!(metadata.get_all("x-tenant").iter().count(), eq(2));
+    }
+
+    #[gtest]
+    fn debug_hides_header_values() {
+        let config = OtlpConfig::builder()
+            .headers([("authorization", "Bearer hunter2")])
+            .build();
+        expect_that!(format!("{config:?}"), not(contains_substring("hunter2")));
+    }
+
+    #[gtest]
+    fn build_exporter_outside_runtime_fails() {
+        expect_that!(OtlpConfig::default().build_exporter(), err(anything()));
     }
 }

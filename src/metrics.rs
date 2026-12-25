@@ -1,20 +1,17 @@
 //! Metrics export.
-#[cfg(feature = "prometheus")]
-mod prometheus;
 
 use std::time::Duration;
 
+use opentelemetry_otlp::OTEL_EXPORTER_OTLP_METRICS_ENDPOINT;
 use opentelemetry_sdk::Resource;
-#[cfg(any(feature = "console", feature = "prometheus"))]
 use opentelemetry_sdk::metrics::PeriodicReader;
 use opentelemetry_sdk::metrics::SdkMeterProvider;
-#[doc(inline)]
-#[cfg(feature = "prometheus")]
-pub use prometheus::PrometheusConfig;
+use opentelemetry_sdk::metrics::exporter::PushMetricExporter;
 
 use crate::Error;
+use crate::OtlpConfig;
 
-/// Metric backend selectionn.
+/// The metric backend.
 #[allow(
     clippy::large_enum_variant,
     reason = "short-lived init value, not stored"
@@ -27,9 +24,8 @@ pub enum MetricExporter {
     /// No metrics export.
     #[default]
     None,
-    /// Export through OTLP to a Prometheus-compatible endpoint.
-    #[cfg(feature = "prometheus")]
-    Prometheus(PrometheusConfig),
+    /// Export through OTLP/gRPC to a collector.
+    Otlp(OtlpConfig),
 }
 
 impl MetricExporter {
@@ -41,37 +37,27 @@ impl MetricExporter {
         resource: Resource,
         interval: Option<Duration>,
     ) -> Result<Option<SdkMeterProvider>, Error> {
-        #[cfg(not(any(feature = "console", feature = "prometheus")))]
-        let _ = (resource, interval);
         match self {
             #[cfg(feature = "console")]
             Self::Console => {
                 let exporter = opentelemetry_stdout::MetricExporter::default();
-                let mut builder = PeriodicReader::builder(exporter);
-                if let Some(interval) = interval {
-                    builder = builder.with_interval(interval);
-                }
-                let provider = SdkMeterProvider::builder()
-                    .with_resource(resource)
-                    .with_reader(builder.build())
-                    .build();
-                Ok(Some(provider))
+                Ok(Some(meter_provider(exporter, resource, interval)))
             }
-
             Self::None => Ok(None),
-            #[cfg(feature = "prometheus")]
-            Self::Prometheus(config) => {
-                let exporter = config.try_into()?;
-                let provider = meter_provider(exporter, resource, interval);
-                Ok(Some(provider))
+            Self::Otlp(config) => {
+                let builder = opentelemetry_otlp::MetricExporter::builder().with_tonic();
+                let exporter = config
+                    .apply(builder, OTEL_EXPORTER_OTLP_METRICS_ENDPOINT)?
+                    .build()?;
+                Ok(Some(meter_provider(exporter, resource, interval)))
             }
         }
     }
 }
 
-#[cfg(feature = "prometheus")]
+/// Builds a meter provider that exports at the given interval.
 fn meter_provider(
-    exporter: opentelemetry_otlp::MetricExporter,
+    exporter: impl PushMetricExporter,
     resource: Resource,
     interval: Option<Duration>,
 ) -> SdkMeterProvider {

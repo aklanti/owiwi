@@ -11,24 +11,28 @@ Opinionated [`tracing`][url-tracing] subscriber with OpenTelemetry export.
 
 - gRPC only. OTEL_EXPORTER_OTLP_PROTOCOL ignored
 - Backend selection is programmatic. OTEL_TRACES_EXPORTER and OTEL_METRICS_EXPORTER are not read.
-- OTLP endpoint/timeout/headers are not exposed as CLI flags. They are read from OTEL_EXPORTER_OTLP_ENDPOINT, OTEL_EXPORTER_OTLP_TIMEOUT, and OTEL_EXPORTER_OTLP_HEADERS via `OtlpConfig::default()`, or set programmatically via the builder.
+- OTLP endpoint/timeout/headers are not exposed as CLI flags. They are set with the builder or read from the environment variables below.
+- An endpoint or timeout set in code wins over the environment. A header set in code loses to one of the same name in the environment.
+- OTEL_EXPORTER_OTLP_HEADERS applies to every exporter, Honeycomb included. Put a token for the metrics collector alone in OTEL_EXPORTER_OTLP_METRICS_HEADERS.
 
 ## Install
 
 ```toml
 [dependencies]
 owiwi = { version = "1.2.0", features = ["console"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 tracing = "0.1"
 ```
 
 ## Usage
 
-Default: OTLP export to `http://localhost:4317`.
+Default: OTLP export to `http://localhost:4317`. OTLP exporters need a running Tokio runtime.
 
 ```rust,no_run
 use owiwi::Owiwi;
 
-fn main() -> Result<(), Box<dyn std::error::Error>> {
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let guard = Owiwi::builder()
         .service_name("my-service")
         .build()
@@ -49,7 +53,8 @@ Keep the returned [`OwiwiGuard`][url-owiwi-guard] until shutdown. Dropping it st
 use std::time::Duration;
 use owiwi::{Owiwi, TraceExporter, OtlpConfig};
 
-fn main() -> Result<(), Box<dyn std::error::Error>> {
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let otlp = OtlpConfig::builder()
         .endpoint("http://collector.internal:4317".parse()?)
         .timeout(Duration::from_secs(30))
@@ -89,7 +94,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 use std::time::Duration;
 use owiwi::{Owiwi, TraceExporter, HoneycombConfig};
 
-fn main() -> Result<(), Box<dyn std::error::Error>> {
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let honeycomb = HoneycombConfig::builder()
         .endpoint("https://api.honeycomb.io".parse()?)
         .api_key("your-api-key".into())
@@ -109,19 +115,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 ## Metrics
 
-Set `metrics` as well as `traces`:
+Set `metrics` as well as `traces`. Metrics go to an OpenTelemetry collector. Prometheus does not
+accept OTLP over gRPC, so it needs a collector in between.
 
 ```rust,no_run
-use owiwi::{Owiwi, MetricExporter, PrometheusConfig};
+use owiwi::{Owiwi, MetricExporter, OtlpConfig};
 
-fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let prom = PrometheusConfig::builder()
-        .endpoint("http://prometheus:9090".parse()?)
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let otlp = OtlpConfig::builder()
+        .endpoint("http://collector.internal:4317".parse()?)
         .build();
 
     let guard = Owiwi::builder()
         .service_name("my-service")
-        .metrics(MetricExporter::Prometheus(prom))
+        .metrics(MetricExporter::Otlp(otlp))
         .build()
         .try_init()?;
 
@@ -140,6 +148,7 @@ selection remains programmatic.
 [dependencies]
 clap = { version = "4", features = ["derive"] }
 owiwi = { version = "1.2.0", features = ["clap"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 tracing = "0.1"
 ```
 
@@ -153,7 +162,8 @@ struct Cli {
     owiwi: Owiwi,
 }
 
-fn main() -> Result<(), Box<dyn std::error::Error>> {
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let cli = Cli::parse();
     let guard = cli.owiwi.try_init()?;
     guard.shutdown()?;
@@ -168,7 +178,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 | Any OTLP collector | TraceExporter::Otlp(OtlpConfig) | *(default)* |
 | Console (stdout) | TraceExporter::Console | console |
 | [Honeycomb](https://honeycomb.io) | TraceExporter::Honeycomb(HoneycombConfig) | honeycomb |
-| Prometheus metrics | MetricExporter::Prometheus(PrometheusConfig) | prometheus |
+| OTLP metrics | MetricExporter::Otlp(OtlpConfig) | metrics |
 | Console metrics | MetricExporter::Console | console + metrics |
 
 ## Environment Variables
@@ -180,10 +190,12 @@ Per the [OpenTelemetry spec][url-otel-env] where applicable. With `clap`, each f
 | OTEL_SERVICE_NAME | --service-name | Service name |
 | OTEL_SDK_DISABLED | --no-telemetry | Disable telemetry |
 | OTEL_RESOURCE_ATTRIBUTES | --resource-attrs | key=value,key=value |
-| OTEL_EXPORTER_OTLP_ENDPOINT |  | OTLP endpoint (read by OtlpConfig::default) |
-| OTEL_EXPORTER_OTLP_TIMEOUT |  | OTLP timeout (read by OtlpConfig::default) |
-| OTEL_EXPORTER_OTLP_HEADERS |  | OTLP headers (read by OtlpConfig::default) |
-| OTEL_TRACES_SAMPLER |  | always_on, always_off, or traceidratio |
+| OTEL_EXPORTER_OTLP_ENDPOINT |  | OTLP endpoint |
+| OTEL_EXPORTER_OTLP_TIMEOUT |  | OTLP timeout in milliseconds |
+| OTEL_EXPORTER_OTLP_HEADERS |  | OTLP headers |
+| OTEL_EXPORTER_OTLP_TRACES_* |  | The three above, for traces only |
+| OTEL_EXPORTER_OTLP_METRICS_* |  | The three above, for metrics only |
+| OTEL_TRACES_SAMPLER |  | always_on, always_off, traceidratio, or one of these prefixed with parentbased_ |
 | OTEL_TRACES_SAMPLER_ARG |  | Sampler argument (e.g. ratio for traceidratio) |
 | RUST_LOG | --trace-directive | Terminal filter (info, my_crate=debug) |
 | OWIWI_EXPORT_LOG | --export-directive | Export filter (default: info) |
@@ -198,7 +210,6 @@ Per the [OpenTelemetry spec][url-otel-env] where applicable. With `clap`, each f
 | console | Stdout exporters | no |
 | honeycomb | [Honeycomb](https://honeycomb.io) exporter | no |
 | metrics | Metrics via SdkMeterProvider | no |
-| prometheus | Prometheus OTLP export (implies metrics) | no |
 
 ## MSRV
 

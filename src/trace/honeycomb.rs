@@ -3,7 +3,6 @@
 use std::time::Duration;
 
 use bon::Builder;
-use secrecy::ExposeSecret;
 use secrecy::SecretString;
 use url::Url;
 
@@ -26,10 +25,7 @@ impl From<HoneycombConfig> for OtlpConfig {
         OtlpConfig::builder()
             .endpoint(config.endpoint)
             .timeout(config.timeout)
-            .headers(vec![(
-                "x-honeycomb-team".to_owned(),
-                config.api_key.expose_secret().to_owned(),
-            )])
+            .headers([("x-honeycomb-team", config.api_key)])
             .build()
     }
 }

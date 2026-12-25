@@ -37,8 +37,6 @@ pub use guard::OwiwiGuard;
 #[doc(inline)]
 #[cfg(feature = "metrics")]
 pub use metrics::MetricExporter;
-#[cfg(feature = "prometheus")]
-pub use metrics::PrometheusConfig;
 #[doc(inline)]
 pub use owiwi::Owiwi;
 #[cfg(feature = "honeycomb")]

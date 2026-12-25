@@ -17,10 +17,9 @@ all-features = true
 default = ["clap", "serde"]
 clap = ["dep:clap", "dep:clap-verbosity-flag"]
 console = ["dep:opentelemetry-stdout", "opentelemetry-stdout/metrics"]
-honeycomb = ["dep:secrecy"]
+honeycomb = []
 metrics = ["opentelemetry_sdk/metrics", "opentelemetry-otlp/metrics"]
-prometheus = ["metrics"]
-serde = ["dep:serde", "jiff/serde"]
+serde = ["dep:serde", "jiff/serde", "secrecy/serde"]
 
 [dependencies]
 # Compile-time-checked builder generator
@@ -29,18 +28,19 @@ bon = "3"
 clap = { version = "4", optional = true, features = ["derive", "env"] }
 # Easily add a `--verbose` flag to CLI
 clap-verbosity-flag = { version = "3", optional = true, default-features = false, features = ["tracing"] }
+http = "1"
 # A datetime library
 jiff =  "1"
 # OpenTelemetry API
 opentelemetry = "0.33"
 # Exporter for OpenTelemetry collector
-opentelemetry-otlp = { version = "0.33", default-features = false, features = ["grpc-tonic", "trace", "tls-aws-lc"] }
+opentelemetry-otlp = { version = "0.33", default-features = false, features = ["grpc-tonic", "internal-logs", "tls-aws-lc", "tls-roots", "trace"] }
 # OpenTelemetry Sdout exporter
 opentelemetry-stdout = { version = "0.33", optional = true }
 # OpenTelemetry observability framework SDK
 opentelemetry_sdk = { version = "0.33", features = ["rt-tokio"] }
 # A simple secret keeping library
-secrecy = { version = "0.10", features = ["serde"], optional = true }
+secrecy = "0.10"
 # Serialize and deserialize data structure
 serde = { version = "1", features = ["derive"], optional = true }
 # Provides `derive(Error)``

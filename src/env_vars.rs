@@ -4,7 +4,7 @@
 pub const OTEL_EXPORTER_OTLP_ENDPOINT: &str = "OTEL_EXPORTER_OTLP_ENDPOINT";
 /// Additional headers for OTLP exporter requests.
 pub const OTEL_EXPORTER_OTLP_HEADERS: &str = "OTEL_EXPORTER_OTLP_HEADERS";
-/// OTLP exporter timeout.
+/// OTLP exporter timeout in milliseconds.
 pub const OTEL_EXPORTER_OTLP_TIMEOUT: &str = "OTEL_EXPORTER_OTLP_TIMEOUT";
 /// Additional resource attributes as comma-separated `key=value` pairs.
 pub const OTEL_RESOURCE_ATTRIBUTES: &str = "OTEL_RESOURCE_ATTRIBUTES";
@@ -14,7 +14,7 @@ pub const OTEL_SDK_DISABLED: &str = "OTEL_SDK_DISABLED";
 pub const OTEL_SERVICE_NAME: &str = "OTEL_SERVICE_NAME";
 /// The sampler type.
 pub const OTEL_TRACES_SAMPLER: &str = "OTEL_TRACES_SAMPLER";
-/// Sampler argument. For `traceidratio`, this is the ratio.
+/// Sampler argument. For the `traceidratio` samplers, this is the ratio.
 pub const OTEL_TRACES_SAMPLER_ARG: &str = "OTEL_TRACES_SAMPLER_ARG";
 /// Export filter directives. It controls the verbosity of the spans sent to
 /// OpenTelemetry collector, independent of terminal output `RUST_LOG`

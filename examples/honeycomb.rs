@@ -13,7 +13,8 @@ use owiwi::HoneycombConfig;
 use owiwi::Owiwi;
 use owiwi::TraceExporter;
 
-fn main() -> owiwi::Result<()> {
+#[tokio::main]
+async fn main() -> owiwi::Result<()> {
     let api_key = std::env::var("HONEYCOMB_API_KEY").expect("HONEYCOMB_API_KEY must be set");
 
     let config = HoneycombConfig::builder()
