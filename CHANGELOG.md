@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [2.0.0] - 2026-12-28
+
 ### Changes
 
 Pass the configured `timeout` to the OTLP span exporter, which ignored it before
@@ -86,4 +88,5 @@ Bump tokio version
 
 Initial release.
 
+[2.0.0]: https://github.com/aklanti/owiwi/releases/tag/v2.0.0
 [1.0.0]: https://github.com/aklanti/owiwi/releases/tag/v1.0.0

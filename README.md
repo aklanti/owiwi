@@ -19,7 +19,7 @@ Opinionated [`tracing`][url-tracing] subscriber with OpenTelemetry export.
 
 ```toml
 [dependencies]
-owiwi = { version = "1.2.0", features = ["console"] }
+owiwi = { version = "2.0.0", features = ["console"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 tracing = "0.1"
 ```
@@ -151,7 +151,7 @@ selection remains programmatic.
 ```toml
 [dependencies]
 clap = { version = "4", features = ["derive"] }
-owiwi = { version = "1.2.0", features = ["clap"] }
+owiwi = { version = "2.0.0", features = ["clap"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 tracing = "0.1"
 ```
